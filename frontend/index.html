@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Robot Leo Cây V09 — Điều Khiển Theo MAC (FastAPI)</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <h1>Robot Leo Cây V09 — Điều Khiển Theo MAC ESP32-S3</h1>
+      <p>Backend Python FastAPI (`/ws` + REST) · 2× ESP32-S3 Super Mini · 5× DRV8833 · Pin Coddar 2S 850mAh</p>
+    </div>
+    <div class="topbar-actions">
+      <div class="status-pill" id="wsBadge">
+        <span class="dot"></span>
+        <span id="wsStateText">Chưa kết nối</span>
+      </div>
+      <div class="vbat-pill" id="vbatBadge" title="Đo qua GPIO1 (100kΩ / 33kΩ)">
+        Pin 2S: <strong id="vbatVal">--.- V</strong>
+      </div>
+      <button type="button" class="btn-estop" id="btnEstop">E-STOP (Space)</button>
+    </div>
+  </header>
+
+  <nav class="nav-tabs" aria-label="Chuyển tab">
+    <button type="button" class="tab-btn active" data-tab="tabControl">Bảng Điều Khiển &amp; MAC</button>
+    <button type="button" class="tab-btn" data-tab="tabDiagrams">Sơ Đồ Đi Dây · Hàn PCB · Chân Từng Cụm</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: DIEU KHIEN -->
+    <section id="tabControl" class="tab-panel active">
+      <!-- Hang 1: Ket noi server & MAC Discovery -->
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h2>1. Kết Nối Backend FastAPI (Render / Local LAN)</h2>
+            <span class="tag tag-info" id="hostOriginTag">Auto</span>
+          </div>
+          <div class="form-row">
+            <label for="wsUrlInput">WebSocket URL</label>
+            <div class="input-group">
+              <input id="wsUrlInput" type="text" placeholder="wss://v09-climbing-robot-fastapi.onrender.com/ws" />
+              <button type="button" class="btn btn-primary" id="btnConnect">Kết nối</button>
+              <button type="button" class="btn btn-ghost" id="btnDisconnect">Ngắt</button>
+              <button type="button" class="btn btn-ghost" id="btnCheckHealth">/health</button>
+            </div>
+            <small class="hint">
+              Khi mở trực tiếp từ FastAPI (`http://localhost:8000` hoặc `https://*.onrender.com`), URL tự nhận diện. Khi mở từ GitHub Pages, dán link `wss://&lt;ten-app&gt;.onrender.com/ws`.
+            </small>
+          </div>
+          <div class="health-line" id="healthStatus">Trạng thái server: Chưa kiểm tra</div>
+
+          <hr class="sep" />
+
+          <div class="mac-assign-grid">
+            <div class="mac-slot">
+              <label for="macEsp1Input">MAC ESP1 — Board Trái (4 Ngón Gập + ADC Pin)</label>
+              <div class="slot-row">
+                <input id="macEsp1Input" class="mono-input" type="text" placeholder="AA:BB:CC:DD:EE:01" />
+                <span class="mac-dot" id="esp1StatusDot" title="Trạng thái ESP1">OFFLINE</span>
+              </div>
+            </div>
+            <div class="mac-slot">
+              <label for="macEsp2Input">MAC ESP2 — Board Phải (4 Xoay + Rung N20 + Van 5V)</label>
+              <div class="slot-row">
+                <input id="macEsp2Input" class="mono-input" type="text" placeholder="AA:BB:CC:DD:EE:02" />
+                <span class="mac-dot" id="esp2StatusDot" title="Trạng thái ESP2">OFFLINE</span>
+              </div>
+            </div>
+          </div>
+          <div class="slot-actions">
+            <button type="button" class="btn btn-sm btn-ghost" id="btnSaveMacs">Lưu MAC</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="btnPingAll">Ping 2 Board</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="btnZeroAll">Zero Tất Cả Encoder</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>2. Thiết Bị ESP32 Tự Nhận Diện Trên Mạng (Theo MAC)</h2>
+            <span class="tag tag-ok" id="deviceCountTag">0 ESP online</span>
+          </div>
+          <div id="deviceListBox" class="device-list">
+            <div class="empty-msg">Chưa có ESP32 nào đăng ký. Bật nguồn robot hoặc mở Serial Monitor lấy MAC.</div>
+          </div>
+
+          <hr class="sep" />
+
+          <div class="gait-box">
+            <div class="gait-head">
+              <h3>Chu Trình Leo Cây Tự Động (Phối Hợp 2 MAC)</h3>
+              <span class="tag tag-warn" id="gaitPhaseLabel">Đang dừng</span>
+            </div>
+            <div class="gait-controls">
+              <label>Tốc độ: <strong id="speedPctLabel">75%</strong></label>
+              <input type="range" id="globalSpeedSlider" min="35" max="100" value="75" />
+              <label>Xung gập bám: <strong id="gripTicksLabel">180</strong></label>
+              <input type="number" id="gripTicksInput" min="40" max="600" value="180" />
+            </div>
+            <div class="gait-btns">
+              <button type="button" class="btn btn-ok" id="btnAutoClimb">Chạy Leo Tự Động</button>
+              <button type="button" class="btn btn-danger" id="btnStopClimb" disabled>Dừng Chu Trình</button>
+              <button type="button" class="btn btn-primary" id="btnGripAll">Bám Cả 4 Ngón</button>
+              <button type="button" class="btn btn-ghost" id="btnReleaseAll">Nhả Cả 4 Ngón</button>
+              <button type="button" class="btn btn-ghost" id="btnCenterSwing">Về Tâm Xoay (0)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hang 2: 4 Ngon Gap (ESP1) + 4 Xoay Chan (ESP2) -->
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h2>3. ESP1 (Board Trái) — 4 Động Cơ Gập Ngón GA12-5..8</h2>
+            <div class="pair-btns">
+              <button type="button" class="btn btn-xs btn-ok" id="btnGripFront">Bám Cặp Trước</button>
+              <button type="button" class="btn btn-xs btn-ok" id="btnGripRear">Bám Cặp Sau</button>
+              <button type="button" class="btn btn-xs btn-ghost" id="btnReleaseFront">Nhả Trước</button>
+              <button type="button" class="btn btn-xs btn-ghost" id="btnReleaseRear">Nhả Sau</button>
+            </div>
+          </div>
+          <div id="foldChannelsBox" class="channels-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>4. ESP2 (Board Phải) — 4 Góc Xoay Chân &amp; Phụ Tải 5V</h2>
+            <span class="tag tag-info">DRV3,4 (2S) · DRV5 (5V_REG)</span>
+          </div>
+          <div id="swingChannelsBox" class="channels-grid"></div>
+
+          <hr class="sep" />
+
+          <div class="aux-grid">
+            <div class="aux-card">
+              <div class="aux-title">
+                <strong>Motor Rung N20 (Tầng 2 · DRV5 OUT1/2 · 5V)</strong>
+                <span class="mono" id="vibValText">0%</span>
+              </div>
+              <input type="range" id="vibSlider" min="0" max="100" value="0" />
+              <div class="aux-btns">
+                <button type="button" class="btn btn-xs btn-ghost" data-vib="0">Tắt (0%)</button>
+                <button type="button" class="btn btn-xs btn-primary" data-vib="55">Rung nhẹ (55%)</button>
+                <button type="button" class="btn btn-xs btn-ok" data-vib="100">Mạnh (100%)</button>
+              </div>
+            </div>
+
+            <div class="aux-card">
+              <div class="aux-title">
+                <strong>Van Khí / Bơm Mini 5V (Tầng 3 · DRV5 OUT3/4)</strong>
+                <span class="tag tag-ghost" id="valveStateTag">ĐANG ĐÓNG</span>
+              </div>
+              <div class="aux-btns">
+                <button type="button" class="btn btn-sm btn-ok" id="btnValveOn">MỞ VAN / HÚT KHÍ (100%)</button>
+                <button type="button" class="btn btn-sm btn-danger" id="btnValveOff">ĐÓNG VAN (0%)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hang 3: Live Packet Console -->
+      <div class="card">
+        <div class="card-head">
+          <h2>5. Nhật Ký Gói Tin JSON Định Tuyến Theo MAC</h2>
+          <button type="button" class="btn btn-xs btn-ghost" id="btnClearLog">Xóa Log</button>
+        </div>
+        <div id="packetLog" class="packet-log"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SO DO KY THUAT -->
+    <section id="tabDiagrams" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <h2>Sơ Đồ Đi Dây · Bản Đồ Hàn Perfboard 5×7 cm · Sơ Đồ Chân Từng Cụm</h2>
+          <span class="tag tag-info">Nhấp ảnh để mở kích thước gốc</span>
+        </div>
+        <div class="diagrams-grid">
+          <figure class="diagram-card">
+            <figcaption>1. Sơ đồ đi dây tổng thể 3 tầng &amp; Domino KF128 (2.54 mm)</figcaption>
+            <a href="./assets/01_So_Do_Di_Day_Tong_The_V09.png" target="_blank" rel="noopener">
+              <img src="./assets/01_So_Do_Di_Day_Tong_The_V09.png" alt="Sơ đồ đi dây tổng thể Robot V09" loading="lazy" />
+            </a>
+          </figure>
+          <figure class="diagram-card">
+            <figcaption>2. Bản đồ hàn 2 mạch Perfboard 5×7 cm (Mặt trên &amp; Mặt đáy lật gương)</figcaption>
+            <a href="./assets/02_Ban_Do_Han_Perfboard_5x7_V09.png" target="_blank" rel="noopener">
+              <img src="./assets/02_Ban_Do_Han_Perfboard_5x7_V09.png" alt="Bản đồ hàn Perfboard 5x7 cm V09" loading="lazy" />
+            </a>
+          </figure>
+          <figure class="diagram-card">
+            <figcaption>3. Sơ đồ chân chi tiết từng cụm (Nguồn 2S, ESP1, ESP2, Cụm 5V DRV5)</figcaption>
+            <a href="./assets/03_So_Do_Chan_Tung_Cum_V09.png" target="_blank" rel="noopener">
+              <img src="./assets/03_So_Do_Chan_Tung_Cum_V09.png" alt="Sơ đồ chân từng cụm Robot V09" loading="lazy" />
+            </a>
+          </figure>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="./js/app.js"></script>
+</body>
+</html>
